@@ -1,0 +1,73 @@
+\documentclass[12pt,a4paper]{article}
+
+% --- Packages ---
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[margin=0.85in]{geometry}
+\usepackage{amsmath, amssymb, amsfonts}
+\usepackage{booktabs}
+\usepackage{enumitem}
+\usepackage{hyperref}
+
+\begin{document}
+
+% ==============================================================================
+% SECTION 2: MATHEMATICAL METHODOLOGY & MLE DERIVATIONS (MEMBER 2)
+% ==============================================================================
+\section{Mathematical Methodology \& Maximum Likelihood Estimation}
+
+Let $\mathbf{x} = (x_1, x_2, \dots, x_n)^\top$ denote a cleaned, finite sample of size $n$ extracted via \texttt{get\_subset\_vector()} from the 1955--2014 NASA Earthdata GLDAS archive for Surabaya, Indonesia ($n = 21,914$ daily records with zero missing values). To address daily serial dependence and tropical monsoon seasonality across the three selected indicators---\textit{Surface Skin Temperature ($^\circ\mathrm{C}$)}, \textit{Solar Radiation ($\mathrm{W/m^2}$)}, and \textit{Wind Speed ($\mathrm{m/s}$)}---the Shiny architecture supports five temporal regimes: \textit{All Daily}, \textit{Wet Monsoon (Nov--Apr)}, \textit{Dry Monsoon (May--Oct)}, \textit{Annual Maxima}, and \textit{Annual Minima}.
+
+For a continuous parametric density $f(x; \boldsymbol{\theta})$ indexed by $\boldsymbol{\theta} = (\theta_1, \theta_2)^\top \in \Theta$, the joint log-likelihood evaluated in \texttt{mle\_engine.R} via vectorized log-densities (\texttt{log = TRUE}) is:
+\begin{equation}
+\ell(\boldsymbol{\theta}) = \sum_{i=1}^n \ln f(x_i; \boldsymbol{\theta})
+\end{equation}
+The Maximum Likelihood Estimator (MLE), $\hat{\boldsymbol{\theta}}$, maximizes $\ell(\boldsymbol{\theta})$ by solving the score system $\mathbf{U}(\hat{\boldsymbol{\theta}}) = \nabla_{\boldsymbol{\theta}} \ell(\hat{\boldsymbol{\theta}}) = \mathbf{0}$. Asymptotic parameter uncertainty is derived from the Observed Fisher Information Matrix $\mathbf{J}(\hat{\boldsymbol{\theta}}) = -\mathbf{H}(\hat{\boldsymbol{\theta}})$, where $H_{jk}(\boldsymbol{\theta}) = \frac{\partial^2 \ell(\boldsymbol{\theta})}{\partial \theta_j \partial \theta_k}$, yielding the asymptotic covariance matrix $\widehat{\mathrm{Cov}}(\hat{\boldsymbol{\theta}}) = [\mathbf{J}(\hat{\boldsymbol{\theta}})]^{-1}$.
+
+\subsection{Candidate Parametric Distributions \& Analytical Score Systems}
+
+\subsubsection{Normal Distribution (Symmetric Thermal \& Baseline Regimes)}
+For continuous symmetric distributions $X \sim \mathcal{N}(\mu, \sigma^2)$ with $\boldsymbol{\theta} = (\mu, \sigma)^\top$ ($\mu \in \mathbb{R}, \sigma > 0$), the log-likelihood and analytical score equations in \texttt{score\_fn()} are:
+\begin{align}
+\ell(\mu, \sigma) &= -\frac{n}{2}\ln(2\pi) - n\ln\sigma - \frac{1}{2\sigma^2}\sum_{i=1}^n (x_i - \mu)^2 \\
+U_\mu(\mu, \sigma) &= \frac{1}{\sigma^2}\sum_{i=1}^n (x_i - \mu) = 0, \qquad
+U_\sigma(\mu, \sigma) = -\frac{n}{\sigma} + \frac{1}{\sigma^3}\sum_{i=1}^n (x_i - \mu)^2 = 0
+\end{align}
+Solving $\mathbf{U}(\mu, \sigma) = \mathbf{0}$ yields closed-form estimators $\hat{\mu} = \bar{x}$ and $\hat{\sigma} = \sqrt{\frac{1}{n}\sum_{i=1}^n (x_i - \bar{x})^2}$, with diagonal observed Fisher Information $\mathbf{J}(\hat{\mu}, \hat{\sigma}) = \mathrm{diag}\!\left(\frac{n}{\hat{\sigma}^2}, \frac{2n}{\hat{\sigma}^2}\right)$.
+
+\subsubsection{Gamma Distribution (Right-Skewed Temperature, Radiation \& Wind Regimes)}
+For strictly positive ($x_i > 0$), right-skewed variables $X \sim \mathrm{Gamma}(\alpha, \beta)$ parameterized by shape $\alpha > 0$ and rate $\beta > 0$, the log-likelihood and analytical score system are:
+\begin{align}
+\ell(\alpha, \beta) &= n\alpha \ln\beta - n\ln\Gamma(\alpha) + (\alpha - 1)\sum_{i=1}^n \ln x_i - \beta\sum_{i=1}^n x_i \\
+U_\alpha(\alpha, \beta) &= n\ln\beta - n\psi(\alpha) + \sum_{i=1}^n \ln x_i = 0, \qquad
+U_\beta(\alpha, \beta) = \frac{n\alpha}{\beta} - \sum_{i=1}^n x_i = 0
+\end{align}
+where $\psi(\alpha) = \frac{d}{d\alpha}\ln\Gamma(\alpha)$ is the digamma function. Substituting $\hat{\beta}(\alpha) = \alpha / \bar{x}$ into $U_\alpha = 0$ leaves $\ln\alpha - \psi(\alpha) = \ln\bar{x} - \frac{1}{n}\sum_{i=1}^n \ln x_i$, which lacks an algebraic root and requires numerical optimization. Its observed Fisher Information Matrix is:
+\begin{equation}
+\mathbf{J}(\hat{\alpha}, \hat{\beta}) = \begin{pmatrix} n\psi_1(\hat{\alpha}) & -\dfrac{n}{\hat{\beta}} \\[8pt] -\dfrac{n}{\hat{\beta}} & \dfrac{n\hat{\alpha}}{\hat{\beta}^2} \end{pmatrix}
+\end{equation}
+where $\psi_1(\alpha) = \frac{d^2}{d\alpha^2}\ln\Gamma(\alpha)$ is the trigamma function.
+
+\subsubsection{Weibull Distribution (Boundary-Layer Wind Speed \& Block Extremes)}
+For strictly positive ($x_i > 0$) wind-speed and extreme-value distributions $X \sim \mathrm{Weibull}(k, \lambda)$ with shape $k > 0$ and scale $\lambda > 0$, the log-likelihood and score equations are:
+\begin{align}
+\ell(k, \lambda) &= n\ln k - nk\ln\lambda + (k - 1)\sum_{i=1}^n \ln x_i - \sum_{i=1}^n \left(\frac{x_i}{\lambda}\right)^k \\
+U_k(k, \lambda) &= \frac{n}{k} - n\ln\lambda + \sum_{i=1}^n \ln x_i - \sum_{i=1}^n \left(\frac{x_i}{\lambda}\right)^k \ln\!\left(\frac{x_i}{\lambda}\right) = 0, \qquad
+U_\lambda(k, \lambda) = -\frac{nk}{\lambda} + \frac{k}{\lambda}\sum_{i=1}^n \left(\frac{x_i}{\lambda}\right)^k = 0
+\end{align}
+
+\subsection{Numerical Optimization, Likelihood Surfaces \& Reactive Implementation}
+
+Within \texttt{app.R}, reactive expressions (\texttt{mle\_fit()}, \texttt{comp\_table()}, and \texttt{surf\_grid()}) dynamically invoke \texttt{mle\_engine.R} whenever the user modifies the indicator, temporal subset, or candidate distribution:
+
+\begin{enumerate}[leftmargin=1.5em, itemsep=3pt]
+    \item \textbf{Method-of-Moments (MoM) Initialization:} Starting values $\boldsymbol{\theta}^{(0)}$ are derived from sample mean $\bar{x}$, variance $s^2$, and standard deviation $s$: $\mu^{(0)} = \bar{x}, \sigma^{(0)} = s$ for Normal; $\alpha^{(0)} = \bar{x}^2/s^2, \beta^{(0)} = \bar{x}/s^2$ for Gamma; and $k^{(0)} = \max\!\big(0.5, (s/\bar{x})^{-1.086}\big), \lambda^{(0)} = \bar{x}/\Gamma(1 + 1/k^{(0)})$ for Weibull.
+    
+    \item \textbf{Bounded Quasi-Newton Optimization \& Score Verification:} \texttt{fit\_mle\_model()} minimizes the penalized negative log-likelihood $-\ell(\boldsymbol{\theta})$ (returning $10^{12}$ outside valid domains) via \texttt{optim(..., method = "L-BFGS-B", hessian = TRUE)} with lower bounds $\theta_j \ge 10^{-6}$, parameter scaling (\texttt{parscale = pmax(abs(init), 1e-2)}), tightened tolerances (\texttt{factr = 1e1}, \texttt{pgtol = 1e-10}, \texttt{maxit = 500}), and an automatic fallback to \texttt{"BFGS"} (\texttt{reltol = 1e-12}). Global convergence is verified in Tab 2 via \texttt{opt\$convergence == 0} and analytical score roots $\|\mathbf{U}(\hat{\boldsymbol{\theta}})\|_{\infty} \approx 0$.
+    
+    \item \textbf{Wald vs. Profile Likelihood CIs \& 2D/3D Surfaces:} Inverting the numerical Hessian (\texttt{solve(fisher\_mat)}) yields $\mathrm{SE}(\hat{\theta}_j) = \sqrt{[\mathbf{J}(\hat{\boldsymbol{\theta}})^{-1}]_{jj}}$ and symmetric 95\% Wald intervals $\hat{\theta}_j \pm 1.96\,\mathrm{SE}(\hat{\theta}_j)$. To capture parameter asymmetry on small block-maxima subsets ($n = 60$), \texttt{compute\_profile\_ci()} evaluates the profile log-likelihood $\ell_p(\theta_j) = \max_{\theta_{-j}} \ell(\theta_j, \theta_{-j})$ (using closed-form conditional MLEs for $\mu, \alpha, k$ and 1D \texttt{optimize()} for $\beta, \lambda$) and solves $\ell_p(\theta_j) = \ell(\hat{\boldsymbol{\theta}}) - \frac{1}{2}\chi^2_{1, 0.95}$ via \texttt{uniroot()}. In Tab 3, \texttt{surf\_grid()} evaluates $\ell(\theta_1, \theta_2)$ over a 2D parameter grid around $\hat{\boldsymbol{\theta}}$ to render interactive \texttt{plotly} 2D contour plots and 3D likelihood surfaces.
+    
+    \item \textbf{Multi-Model Selection:} \texttt{compare\_all\_models()} fits all three $p=2$ distributions simultaneously, ranking them by $\mathrm{AIC} = 4 - 2\ell(\hat{\boldsymbol{\theta}})$, $\mathrm{BIC} = 2\ln(n) - 2\ell(\hat{\boldsymbol{\theta}})$, $\Delta\mathrm{AIC} = \mathrm{AIC} - \mathrm{AIC}_{\min}$, and the Kolmogorov--Smirnov distance $D_n = \sup_x |F_n(x) - F(x; \hat{\boldsymbol{\theta}})|$.
+\end{enumerate}
+
+\end{document}
